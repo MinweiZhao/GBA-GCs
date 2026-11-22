@@ -3,7 +3,7 @@ library_name: pytorch
 pipeline_tag: image-classification
 license: other
 license_name: mcgc-and-upstream-component-licenses
-license_link: USE_RESTRICTIONS.md
+license_link: https://huggingface.co/__HF_NAMESPACE__/MCGC/blob/main/USE_RESTRICTIONS.md
 base_model:
   - facebook/dinov3-vitl16-pretrain-sat493m
   - google-bert/bert-base-chinese

@@ -2,7 +2,7 @@
 pretty_name: GBA-GCs Public Georeferenced Release
 license: other
 license_name: gba-gcs-public-non-commercial-research
-license_link: LICENSE-DATA.txt
+license_link: https://huggingface.co/datasets/__HF_NAMESPACE__/GBA-GCs/blob/main/LICENSE-DATA.txt
 task_categories:
   - tabular-classification
 tags:
