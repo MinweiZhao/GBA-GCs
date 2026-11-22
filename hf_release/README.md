@@ -1,6 +1,6 @@
 # 发布 GBA-GCs 和 MCGC 到 Hugging Face
 
-这里准备了两个独立 Hub 仓库的发布材料：`你的HF用户名/GBA-GCs`（dataset）和 `你的HF用户名/MCGC`（model）。账号尚未注册、尚未执行上传时，这些名称只是拟用仓库名。
+发布流程为 `你的HF用户名/GBA-GCs`（dataset）和 `你的HF用户名/MCGC`（model）生成独立仓库。
 
 ## 1. 注册并验证邮箱
 
@@ -15,7 +15,7 @@ python -m pip install -r hf_release/requirements.txt
 hf auth login
 ```
 
-`hf auth login` 的令牌输入只在你自己的终端中完成；使用仅满足目标仓库上传需求的权限。发布脚本使用已保存的本机登录，不将令牌写进输出目录。
+在浏览器完成设备授权，或在本机终端输入访问令牌。发布脚本通过本机登录取得授权。可以用 `hf auth whoami` 核对发布账号。
 
 ## 3. 生成和核对发布目录
 
@@ -26,11 +26,13 @@ python hf_release/publish.py prepare --namespace YOUR_HF_USERNAME
 python hf_release/publish.py verify --load
 ```
 
-默认输出 `.hf-release/`。准备步骤仅使用标准库，不需要登录，也不会上传。它校验公开来源文件的固定 SHA-256、记录数量、重复 ID、官方划分互斥性和完整覆盖，然后生成数据集卡、模型卡、原始公开数据副本、五组官方 CSV 划分和发布清单。查看 `.hf-release/dataset/README.md` 与 `.hf-release/model/README.md` 即可审阅最终页面文本。
+默认输出 `.hf-release/`。准备步骤仅使用标准库，无需登录。它校验公开来源文件的固定 SHA-256、记录数量、重复 ID、官方划分互斥性和完整覆盖，然后生成数据集卡、模型卡、原始公开数据副本、五组官方 CSV 划分和发布清单。模型目录附带 DINOv3 和 BERT 的原始许可文本。若旧发布目录缺少许可文件，请用 `prepare --output 新目录` 重新生成，并在后续命令使用同一 `--output`。
+
+仓库的 `.gitattributes` 保留固定清单中文件的原始换行。如果已有 checkout 在 `prepare` 阶段报 `Source differs from pinned public release`，可用 `git clone -c core.autocrlf=false` 建立新的 checkout 再试。
 
 `mainland` 是默认配置，完整数据表使用 `data` 分区，不暗示训练用途；`all` 是 datasets 的保留名称，不可用作实际分区名。`paper_v1` 是与论文数量一致的确定性公开子集，不能直接宣称是原始受控数据的逐条复制；`hk_macao` 是迁移诊断；广州人工标注和五组官方划分有单独配置。扩展版、子集和五组重复使用的标注数据不能相加作为独立样本数量。
 
-`verify --load` 还会调用已安装的 datasets 库，从本机发布目录实际加载全部九个配置；不带 `--load` 的 `verify` 只运行标准库校验。发布命令也会在传输模型前执行本机加载检查。
+`verify --load` 调用 datasets 从本地发布目录加载九个配置，检查默认配置、各分区的字段、记录顺序和字段值。`publish` 在传输文件前也会执行同一套加载检查。单独运行 `verify` 会校验文件和发布清单。
 
 ## 4. 上传两个公开仓库并检查加载
 
@@ -48,7 +50,7 @@ python hf_release/publish.py publish --checkpoint /path/to/trimodal_io_fused_gba
 
 上传只允许清单中列出的文件。已有的私有目标仓库会触发停止，不会自动改为公开。脚本不会扫描或上传受控仓库，不会删除远端现有文件。登录或上传失败后可重试同一 `publish` 命令，现有完整且校验通过的模型文件会复用。
 
-上传后脚本会重新从 Hub 加载全部九个数据配置，核对数量、官方划分顺序和每个单元格的值；检查模型远端文件名、大小和 Hub 返回的 SHA-256（如提供）。成功后输出两个实际仓库链接。随后打开数据集页面确认 Dataset Viewer 处理完成；不要把上传成功当成 Viewer 已验证。
+上传后脚本会以匿名访问方式检查远端数据许可和九个数据配置，并核对模型许可、权重大小和 SHA-256。若 Hub 元数据未提供 SHA-256，脚本会下载远端权重复核。验证通过后输出两个仓库链接。随后可在数据集页面查看 Dataset Viewer 的处理状态。
 
 模型采用 Niels 建议的 `hf_hub_download` 路线。当前仓库中的轻量参考网络与论文完整模型不同，因此这里不声称支持完整权重的 `from_pretrained`、直接推理或性能复现，也不为原始 checkpoint 编造架构配置。
 

@@ -25,6 +25,7 @@ CHECKPOINT_URL = (
     "https://github.com/MinweiZhao/GBA-GCs/releases/download/"
     "v2026-06-mcgc/" + CHECKPOINT
 )
+MODEL_LICENSE_FILES = ("USE_RESTRICTIONS.md", "LICENSE-DINOv3.txt", "LICENSE-BERT.txt")
 BASE_TABLES = {
     "mainland": ("data/gba_gcs_mainland_public_georeferenced.csv", 46747),
     "paper_v1": ("data/paper_v1/gba_gcs_paper_v1_public_georeferenced.csv", 37444),
@@ -161,11 +162,8 @@ def prepare(root, output, namespace):
         (dataset / "README.md").write_text(card, encoding="utf-8")
         (model / "README.md").write_text(render("model_card.md", namespace), encoding="utf-8")
         (model / "download_checkpoint.py").write_text(render("download_checkpoint.py", namespace), encoding="utf-8")
-        restrictions = (root / "model/CHECKPOINTS.md").read_text(encoding="utf-8").split("## Use Restrictions\n", 1)[1]
-        (model / "USE_RESTRICTIONS.md").write_text(
-            "# Existing MCGC checkpoint use restrictions\n\n" + restrictions.strip() +
-            "\n\nSource: https://github.com/MinweiZhao/GBA-GCs/blob/" + SOURCE_REVISION +
-            "/model/CHECKPOINTS.md#use-restrictions\n", encoding="utf-8")
+        for filename in MODEL_LICENSE_FILES:
+            shutil.copyfile(HERE / filename, model / filename)
         metadata = {"source_repository": "MinweiZhao/GBA-GCs", "source_revision": SOURCE_REVISION,
                     "dataset_repo": f"{namespace}/GBA-GCs", "model_repo": f"{namespace}/MCGC",
                     "configs": configs}
@@ -191,6 +189,10 @@ def verify_checkpoint(path):
 
 def verify(output):
     manifest = read_json(output / "release_manifest.json")
+    for filename in MODEL_LICENSE_FILES:
+        license_info = manifest["files"]["model"].get(filename)
+        if license_info is None or license_info["sha256"] != digest(HERE / filename):
+            raise ValueError("Prepared model license files differ. Run prepare with a new --output.")
     for kind in ("dataset", "model"):
         folder = output / kind
         expected = set(manifest["files"][kind])
@@ -217,16 +219,37 @@ def verify(output):
     return manifest
 
 
-def verify_loader(output, manifest):
-    from datasets import load_dataset
+def verify_dataset(output, manifest, dataset_path, **load_options):
+    from datasets import get_dataset_config_names, load_dataset, load_dataset_builder
 
+    if set(get_dataset_config_names(dataset_path, **load_options)) != set(manifest["configs"]):
+        raise ValueError(f"Dataset configuration names differ for {dataset_path}.")
+    if load_dataset_builder(dataset_path, **load_options).config.name != "mainland":
+        raise ValueError(f"Expected mainland as the default configuration for {dataset_path}.")
     for name, parts in manifest["configs"].items():
-        loaded = load_dataset(str((output / "dataset").resolve()), name)
+        loaded = load_dataset(dataset_path, name, **load_options)
         if set(loaded) != set(parts):
-            raise ValueError(f"Local loader split names differ for {name}.")
+            raise ValueError(f"Loader split names differ for {name}.")
         for part, info in parts.items():
-            if len(loaded[part]) != info["rows"]:
-                raise ValueError(f"Local loader row count differs for {name}/{part}.")
+            fields, rows = read_rows(output / "dataset" / info["path"])
+            split = loaded[part]
+            if split.column_names != fields or len(split) != len(rows) or len(rows) != info["rows"]:
+                raise ValueError(f"Loader schema or row count differs for {name}/{part}.")
+            for number, (original, loaded_row) in enumerate(zip(rows, split), start=1):
+                for column, value in original.items():
+                    actual = loaded_row[column]
+                    if value == "" and (actual is None or isinstance(actual, float) and math.isnan(actual)):
+                        continue
+                    if isinstance(actual, float):
+                        same = math.isclose(float(value), actual, rel_tol=1e-12, abs_tol=1e-12)
+                    else:
+                        same = value == str(actual)
+                    if not same:
+                        raise ValueError(f"Loader value differs for {name}/{part}, row {number}, column {column}.")
+
+
+def verify_loader(output, manifest):
+    verify_dataset(output, manifest, str((output / "dataset").resolve()))
     print("Loaded all 9 configurations locally with datasets.")
 
 
@@ -235,27 +258,55 @@ def add_checkpoint(output, local_path, download):
     if target.exists():
         verify_checkpoint(target)
         return
-    if local_path:
-        verify_checkpoint(local_path)
-        shutil.copyfile(local_path, target)
-    elif download:
-        partial = output / (CHECKPOINT + ".part")
-        print("Downloading the original 1.72 GB MCGC artifact...", flush=True)
-        request = Request(CHECKPOINT_URL, headers={"User-Agent": "GBA-GCs-HF-release"})
-        with urlopen(request, timeout=120) as source, partial.open("wb") as handle:
-            shutil.copyfileobj(source, handle, length=8 * 1024 * 1024)
-        verify_checkpoint(partial)
-        partial.rename(target)
-    else:
+    if not local_path and not download:
         raise ValueError("Supply --checkpoint PATH or --download-checkpoint before publishing.")
-    verify_checkpoint(target)
+    with tempfile.TemporaryDirectory(prefix="mcgc-", dir=output) as temp:
+        partial = Path(temp) / CHECKPOINT
+        if local_path:
+            verify_checkpoint(local_path)
+            shutil.copyfile(local_path, partial)
+        else:
+            print("Downloading the original 1.72 GB MCGC artifact...", flush=True)
+            request = Request(CHECKPOINT_URL, headers={"User-Agent": "GBA-GCs-HF-release"})
+            with urlopen(request, timeout=120) as source, partial.open("wb") as handle:
+                shutil.copyfileobj(source, handle, length=8 * 1024 * 1024)
+        verify_checkpoint(partial)
+        partial.replace(target)
+
+
+def verify_hub(output, manifest):
+    from huggingface_hub import HfApi, hf_hub_download
+
+    api = HfApi(token=False)
+    dataset_info = api.dataset_info(manifest["dataset_repo"])
+    verify_dataset(output, manifest, manifest["dataset_repo"], revision=dataset_info.sha, token=False)
+    data_license = hf_hub_download(
+        manifest["dataset_repo"], "LICENSE-DATA.txt", repo_type="dataset", revision=dataset_info.sha, token=False,
+    )
+    if digest(data_license) != manifest["files"]["dataset"]["LICENSE-DATA.txt"]["sha256"]:
+        raise ValueError("Remote dataset license differs.")
+    info = api.model_info(manifest["model_repo"], files_metadata=True)
+    artifact = next((sibling for sibling in info.siblings if sibling.rfilename == CHECKPOINT), None)
+    if artifact is None or artifact.size != CHECKPOINT_SIZE:
+        raise ValueError("Remote model artifact missing or wrong size.")
+    remote_hash = getattr(artifact.lfs, "sha256", None) if artifact.lfs else None
+    if remote_hash is None:
+        checkpoint = hf_hub_download(manifest["model_repo"], CHECKPOINT, revision=info.sha, token=False)
+        verify_checkpoint(Path(checkpoint).resolve())
+    elif remote_hash != CHECKPOINT_HASH:
+        raise ValueError("Remote checkpoint checksum differs.")
+    for filename in MODEL_LICENSE_FILES:
+        license_file = hf_hub_download(manifest["model_repo"], filename, revision=info.sha, token=False)
+        if digest(license_file) != manifest["files"]["model"][filename]["sha256"]:
+            raise ValueError(f"Remote model license differs: {filename}.")
+    print("Loaded all 9 configurations from the public Hub repository.")
+    print("Public checkpoint size, SHA-256, and model license files verified.")
 
 
 def publish(output, local_checkpoint, download):
     manifest = verify(output)
     from huggingface_hub import HfApi
     from huggingface_hub.errors import RepositoryNotFoundError
-    from datasets import load_dataset
 
     api = HfApi()
     api.whoami()  # Fail before a large download if local authentication is missing.
@@ -275,39 +326,7 @@ def publish(output, local_checkpoint, download):
         allowed = list(manifest["files"][kind]) + ([CHECKPOINT] if kind == "model" else [])
         api.upload_folder(repo_id=repo_id, repo_type=kind, folder_path=output / kind,
                           allow_patterns=allowed, commit_message="Publish GBA-GCs public research artifacts")
-    # Load every named configuration from HF, not from the local staging directory.
-    for name, parts in manifest["configs"].items():
-        loaded = load_dataset(manifest["dataset_repo"], name)
-        if set(loaded) != set(parts):
-            raise ValueError(f"Remote split names differ for {name}.")
-        for part, info in parts.items():
-            local_rows = read_rows(output / "dataset" / info["path"])[1]
-            remote = loaded[part]
-            if len(remote) != info["rows"]:
-                raise ValueError(f"Remote row count differs for {name}/{part}.")
-            # Compare every field, accounting only for CSV type inference.
-            for original, fetched in zip(local_rows, remote):
-                if set(original) != set(fetched):
-                    raise ValueError(f"Remote schema differs for {name}/{part}.")
-                for column, value in original.items():
-                    actual = fetched[column]
-                    if value == "" and (actual is None or isinstance(actual, float) and math.isnan(actual)):
-                        continue
-                    if isinstance(actual, (int, float)) and not isinstance(actual, bool):
-                        same = math.isclose(float(value), actual, rel_tol=1e-12, abs_tol=1e-12)
-                    else:
-                        same = value == str(actual)
-                    if not same:
-                        raise ValueError(f"Remote cell differs for {name}/{part}/{column}.")
-    info = api.model_info(manifest["model_repo"], files_metadata=True)
-    artifact = next((sibling for sibling in info.siblings if sibling.rfilename == CHECKPOINT), None)
-    if artifact is None or artifact.size != CHECKPOINT_SIZE:
-        raise ValueError("Remote model artifact missing or wrong size.")
-    remote_hash = getattr(artifact.lfs, "sha256", None) if artifact.lfs else None
-    if remote_hash and remote_hash != CHECKPOINT_HASH:
-        raise ValueError("Remote checkpoint checksum differs.")
-    print("Uploaded and loaded all 9 dataset configurations successfully.")
-    print("Checkpoint remote size verified; " + ("remote SHA-256 verified." if remote_hash else "remote SHA-256 unavailable; local SHA-256 verified."))
+    verify_hub(output, manifest)
     print("https://huggingface.co/datasets/" + manifest["dataset_repo"])
     print("https://huggingface.co/" + manifest["model_repo"])
     print("Open the dataset page to check Dataset Viewer processing; submit/claim the paper separately.")

@@ -2,8 +2,11 @@
 library_name: pytorch
 pipeline_tag: image-classification
 license: other
-license_name: mcgc-non-commercial-research
+license_name: mcgc-and-upstream-component-licenses
 license_link: USE_RESTRICTIONS.md
+base_model:
+  - facebook/dinov3-vitl16-pretrain-sat493m
+  - google-bert/bert-base-chinese
 datasets:
   - __HF_NAMESPACE__/GBA-GCs
 tags:
@@ -56,7 +59,7 @@ No independent inference or performance reproduction is claimed by this mirror. 
 
 ## Intended use and restrictions
 
-This checkpoint is released for non-commercial research, reproducibility, benchmarking, and aggregate urban-science analysis. The upstream restrictions are preserved in [USE_RESTRICTIONS.md](USE_RESTRICTIONS.md). They do not grant redistribution or commercial rights to the visual backbone, imagery, text encoder, or any external data. Follow applicable upstream component terms.
+The [MCGC release terms](USE_RESTRICTIONS.md) describe the non-commercial research scope of the project-specific components. The bundled DINOv3 SAT-493M backbone and its adaptations are distributed under the accompanying [DINOv3 License Agreement](LICENSE-DINOv3.txt). The bundled BERT-base Chinese encoder is distributed under the accompanying [Apache License 2.0](LICENSE-BERT.txt).
 
 It is not intended for surveillance, policing, geofencing, commercial real-estate scoring, resident-level profiling, targeted enforcement, or per-compound public lookup systems. Gated/open predictions are locally grounded research labels and must not be treated as universal social categories or human-verified ground truth.
 

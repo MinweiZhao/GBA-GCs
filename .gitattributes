@@ -1,0 +1,10 @@
+/LICENSE-DATA.txt -text
+/data/** -text
+/docs/DATASET_CARD.md -text
+/docs/ETHICS_AND_ACCESS.md -text
+/docs/RECONSTRUCTION_WORKFLOWS.md -text
+/metadata/** -text
+/model/CHECKPOINTS.md -text
+/model/MODEL_CARD.md -text
+/hf_release/LICENSE-*.txt -text
+/hf_release/USE_RESTRICTIONS.md -text
